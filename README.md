@@ -23,6 +23,7 @@ The installer finds its own location, so the repo works from any path.
 │   └── terminal/       Terminal.app profiles
 ├── claude/
 │   └── settings.defaults.json   merged into ~/.claude/settings.json
+├── homelab/            an old laptop as a home server
 ├── server/
 │   └── arm64/setup.sh  a new Ubuntu arm64 server
 └── skills/             agent skills for Claude Code and Cursor
@@ -114,3 +115,6 @@ curl -fsSL https://raw.githubusercontent.com/atulkadian/dotfiles/main/server/arm
 
 The cloud provider's own firewall is set in its console, not on the
 server: allow TCP 80 and 443 there as well.
+
+The home server is separate: its steps and scripts are in
+[homelab/README.md](homelab/README.md).

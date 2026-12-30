@@ -1,0 +1,6 @@
+[Unit]
+Description=Reconnect Wi-Fi when it drops, and report that the server is alive
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/net-guard
+TimeoutStartSec=90

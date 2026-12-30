@@ -1,0 +1,11 @@
+[Unit]
+# Ubuntu blocks this driver from loading by itself, so it is loaded by name.
+Description=Load the hardware watchdog
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe iTCO_wdt
+[Install]
+WantedBy=sysinit.target

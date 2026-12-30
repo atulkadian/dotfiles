@@ -1,0 +1,65 @@
+#!/bin/bash
+# Runs every 2 minutes. When the router can't be reached it reconnects Wi-Fi after 6
+# minutes, then every 10 minutes for as long as it takes. After an hour of that on
+# mains power it restarts the server, once, until the router has been reached again.
+set -u
+CONF=${CONF:-/etc/homelab/homelab.conf}
+SYS=${SYS:-/sys/class/power_supply}
+NET=${NET:-/sys/class/net}
+STATE=${STATE:-/var/lib/homelab}
+RUN=${RUN:-/run/homelab}
+ALIVE_URL="" POWER_URL="" WIFI_RESTART=yes
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+mkdir -p "$STATE" "$RUN"
+
+wifi=$(for d in "$NET"/*/wireless; do [ -e "$d" ] && basename "$(dirname "$d")" && break; done)
+mains() { grep -qsx 1 "$SYS"/*/online; }
+ping_url() { [ -z "$1" ] || curl -fsS -m 10 --retry 2 -o /dev/null "$1" || true; }
+
+# Online means the router can be reached. If only the internet is down, nothing here
+# would help, so that counts as online and nothing is touched.
+online() {
+  local gw
+  gw=$(ip -4 route show default | awk '{print $3; exit}')
+  if [ -n "$gw" ]; then
+    ping -c 2 -W 3 -q "$gw" >/dev/null 2>&1 && return 0
+    # Some routers ignore pings. They still answer on the local network, which shows here.
+    for _ in 1 2 3 4 5; do
+      case $(ip -4 neigh show "$gw") in *REACHABLE*) return 0 ;; *FAILED*) break ;; esac
+      sleep "${PAUSE:-2}"
+    done
+  fi
+  ping -c 2 -W 3 -q 1.1.1.1 >/dev/null 2>&1
+}
+
+if online; then
+  [ -e "$RUN/offline" ] && echo "network is back"
+  rm -f "$RUN/offline" "$RUN/offline-mains" "$STATE/wifi-restarted"
+  if grep -qs ' /mnt/storage ' "${FSTAB:-/etc/fstab}" && ! mountpoint -q /mnt/storage; then
+    [ -n "$ALIVE_URL" ] && ping_url "$ALIVE_URL/fail"
+    echo "the hard drive is not mounted"
+  else
+    ping_url "$ALIVE_URL"
+  fi
+  mains && ping_url "$POWER_URL"
+  exit 0
+fi
+
+n=$(($(cat "$RUN/offline" 2>/dev/null || echo 0) + 1)); echo "$n" > "$RUN/offline"
+if [ $((n % 5)) = 3 ]; then
+  echo "offline for $((n * 2)) minutes: reconnecting $wifi"
+  systemctl restart "netplan-wpa-$wifi.service"; networkctl reconfigure "$wifi"
+fi
+
+# The hour starts again when mains power returns, because the router starts up then too.
+mains || { rm -f "$RUN/offline-mains"; exit 0; }
+m=$(($(cat "$RUN/offline-mains" 2>/dev/null || echo 0) + 1)); echo "$m" > "$RUN/offline-mains"
+if [ "$WIFI_RESTART" = yes ] && [ "$m" -ge 30 ] && [ ! -e "$STATE/wifi-restarted" ]; then
+  # Without this mark on the disk it could restart every hour, so no mark, no restart.
+  if touch "$STATE/wifi-restarted" && sync; then
+    echo "offline for an hour: restarting once"
+    systemctl reboot
+  fi
+fi
+exit 0

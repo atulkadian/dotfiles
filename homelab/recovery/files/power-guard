@@ -1,0 +1,92 @@
+#!/bin/bash
+# Runs every minute. Holds the charge limit, and on a long power cut shuts down
+# cleanly with a wake-up set, so the laptop comes back by itself.
+#   power-guard           one check (what the timer runs)
+#   power-guard status    what it sees, changes nothing
+#   power-guard stay-off  shut down now and stay off, for moving or storing the laptop
+set -u
+CONF=${CONF:-/etc/homelab/homelab.conf}
+SYS=${SYS:-/sys/class/power_supply}
+STATE=${STATE:-/var/lib/homelab}   # survives a restart
+RUN=${RUN:-/run/homelab}           # does not
+CHARGE_LIMIT=80 LOW_BATTERY=50 EMPTY_BATTERY=20 WAKE_MINUTES="30 60 120 240" SAFETY_WAKE=60
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+mkdir -p "$STATE" "$RUN"
+
+log() { echo "$*"; }
+read_file() { cat "$1" 2>/dev/null; }
+
+# yes, no, or unknown when the laptop reports no charger at all.
+on_mains() {
+  local s seen=unknown
+  for s in "$SYS"/*; do
+    [ "$(read_file "$s/type")" = Mains ] || continue
+    seen=no
+    [ "$(read_file "$s/online")" = 1 ] && { echo yes; return; }
+  done
+  echo "$seen"
+}
+
+# Percent, or nothing without a battery.
+battery() {
+  local s
+  for s in "$SYS"/*; do
+    [ "$(read_file "$s/type")" = Battery ] && [ "$(read_file "$s/scope")" != Device ] || continue
+    read_file "$s/capacity"; return
+  done
+}
+
+wake_in() { rtcwake -m no -s $(($1 * 60)) >/dev/null || { log "could not set a wake-up"; return 1; }; }
+
+limit_charge() {
+  local f
+  for f in "$SYS"/*/charge_control_end_threshold; do
+    [ -e "$f" ] || continue
+    [ "$(read_file "$f")" = "$CHARGE_LIMIT" ] && continue
+    echo "$CHARGE_LIMIT" 2>/dev/null > "$f" && log "charge limit set to $CHARGE_LIMIT%"
+  done
+}
+
+check() {
+  local mains level low tries minutes
+  mains=$(on_mains) level=$(battery)
+  limit_charge
+  if [ "$mains" != no ] || ! [[ $level =~ ^[0-9]+$ ]] || [ "$level" -gt "$LOW_BATTERY" ]; then
+    rm -f "$RUN/low"
+    # The outage is over once mains has held for 10 minutes since starting.
+    if [ "$mains" = yes ] && [ "${UPTIME:-$(cut -d. -f1 /proc/uptime)}" -gt 600 ]; then rm -f "$STATE/tries"; fi
+    # If the laptop dies without a shutdown, this starts it again when it can.
+    wake_in "$SAFETY_WAKE"
+    return
+  fi
+
+  # Three readings in a row, so one bad reading never shuts the server down.
+  low=$(($(read_file "$RUN/low" || echo 0) + 1)); echo "$low" > "$RUN/low"
+  log "on battery at $level%, reading $low of 3"
+  [ "$low" -ge 3 ] || { wake_in "$SAFETY_WAKE"; return; }
+
+  tries=$(read_file "$STATE/tries"); [[ $tries =~ ^[0-9]+$ ]] || tries=0
+  # shellcheck disable=SC2206
+  local waits=($WAKE_MINUTES)
+  minutes=${waits[$((tries < ${#waits[@]} ? tries : ${#waits[@]} - 1))]}
+  [ "$level" -gt "$EMPTY_BATTERY" ] || minutes=720
+  echo $((tries + 1)) > "$STATE/tries"; sync
+  log "power is out and the battery is at $level%: shutting down, waking in $minutes minutes"
+  wake_in "$minutes"
+  systemctl poweroff
+}
+
+case "${1:-check}" in
+  check) check ;;
+  status)
+    echo "mains: $(on_mains)   battery: $(battery)%"
+    for f in "$SYS"/*/charge_control_end_threshold; do
+      [ -e "$f" ] && echo "charge limit: $(read_file "$f")%" || echo "charge limit: not supported by this laptop"
+    done
+    rtcwake -m show 2>/dev/null ;;
+  stay-off)
+    systemctl stop power-guard.timer
+    rtcwake -m disable && systemctl poweroff ;;
+  *) echo "usage: power-guard [status | stay-off]" >&2; exit 1 ;;
+esac

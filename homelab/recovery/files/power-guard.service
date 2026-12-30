@@ -1,0 +1,5 @@
+[Unit]
+Description=Battery limit and clean shutdown on long power cuts
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/power-guard

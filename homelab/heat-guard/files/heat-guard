@@ -1,0 +1,78 @@
+#!/bin/bash
+# Slows the processor down as it gets hot, so the server never reaches the
+# temperature where it switches itself off. Checks every 2 seconds.
+#   heat-guard           keep watching (what the service runs)
+#   heat-guard status    temperature and speed limit now, changes nothing
+# To change a setting, add it to /etc/homelab/homelab.conf and restart heat-guard.
+set -u
+CONF=${CONF:-/etc/homelab/homelab.conf}
+CPU=${CPU:-/sys/devices/system/cpu/intel_pstate}
+THERMAL=${THERMAL:-/sys/class/thermal}
+SLOW_AT=80     # °C: from here, slow down a step every 2 seconds
+HOT_AT=90      # °C: from here, go straight to the slowest speed
+COOL_AT=70     # °C: at or below this, speed up again bit by bit
+MIN_SPEED=25   # slowest speed allowed, in percent of the processor's top speed
+MAX_SPEED=100  # fastest speed allowed. Lower it to keep the processor cooler all the time
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+
+for v in SLOW_AT HOT_AT COOL_AT MIN_SPEED MAX_SPEED; do
+  [[ ${!v} =~ ^[1-9][0-9]*$ ]] || { echo "$v must be a whole number, not '${!v}'" >&2; exit 1; }
+done
+if ! ((COOL_AT < SLOW_AT && SLOW_AT < HOT_AT && HOT_AT < 100 && MIN_SPEED <= MAX_SPEED && MAX_SPEED <= 100)); then
+  echo "settings must follow COOL_AT < SLOW_AT < HOT_AT < 100 and MIN_SPEED <= MAX_SPEED <= 100" >&2; exit 1
+fi
+
+# The processor's own sensor in °C, or nothing if it can't be read.
+temperature() {
+  local z t
+  for z in "$THERMAL"/thermal_zone*; do
+    [ "$(cat "$z/type" 2>/dev/null)" = x86_pkg_temp ] || continue
+    t=$(cat "$z/temp" 2>/dev/null)
+    [[ $t =~ ^[0-9]+$ ]] && echo $((t / 1000))
+    return
+  done
+}
+
+limit() { cat "$CPU/max_perf_pct"; }
+
+# next <temperature> <speed now>: prints the speed to use.
+next() {
+  local t=$1 s=$2
+  if [ -z "$t" ]; then s=$MIN_SPEED          # blind, so stay on the safe side
+  elif ((t >= HOT_AT)); then s=$MIN_SPEED
+  elif ((t >= SLOW_AT)); then s=$((s - 10))
+  elif ((t <= COOL_AT)); then s=$((s + 2)); fi
+  ((s < MIN_SPEED)) && s=$MIN_SPEED
+  ((s > MAX_SPEED)) && s=$MAX_SPEED
+  echo "$s"
+}
+
+watch() {
+  local t speed slowed=no full=0
+  [ -w "$CPU/max_perf_pct" ] || { echo "can't set the processor's speed limit" >&2; exit 1; }
+  speed=$(limit)
+  echo "watching: slows down from $SLOW_AT°C, slowest speed from $HOT_AT°C"
+  while :; do
+    t=$(temperature)
+    speed=$(next "$t" "$speed")
+    # thermald can change this limit too, so compare with what is really set.
+    [ "$(limit)" = "$speed" ] || echo "$speed" > "$CPU/max_perf_pct" || echo "could not set the speed limit" >&2
+
+    # One line when it starts slowing down, one after a full minute back at top speed.
+    if ((speed < MAX_SPEED)); then
+      full=0
+      [ "$slowed" = yes ] || echo "slowing down: ${t:-unknown }°C"
+      slowed=yes
+    elif [ "$slowed" = yes ] && ((++full >= 30)); then
+      echo "back to full speed: $t°C"; slowed=no
+    fi
+    sleep "${PAUSE:-2}"
+  done
+}
+
+case "${1:-watch}" in
+  watch) watch ;;
+  status) t=$(temperature); echo "processor: ${t:-unknown }°C   speed limit: $(limit)% (full speed is $MAX_SPEED%)" ;;
+  *) echo "usage: heat-guard [status]" >&2; exit 1 ;;
+esac

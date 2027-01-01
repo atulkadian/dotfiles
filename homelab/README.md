@@ -10,6 +10,7 @@ reconnects Wi-Fi when it drops.
 - [What happens when something fails](#what-happens-when-something-fails)
 - [Settings](#settings)
 - [What the scripts change](#what-the-scripts-change)
+- [Heat guard](#heat-guard)
 - [Troubleshooting](#troubleshooting)
 - [Test results](#test-results)
 - [Still to do](#still-to-do)
@@ -31,6 +32,9 @@ public sites. Neither needs an open port on the router.
 
 ```
 homelab/
+├── heat-guard/
+│   ├── heat.sh           slows the processor down when it gets hot
+│   └── files/            what heat.sh installs
 ├── recovery/
 │   ├── first-changes.sh  graphics, lid, screen, time zone and start menu
 │   ├── recovery.sh       power, crash and Wi-Fi recovery
@@ -330,6 +334,43 @@ is loaded, because the driver's crash could cause a restart loop. It:
   automatically
 - turns off Wi-Fi power saving
 - installs security updates daily, without automatic restarts
+
+## Heat guard
+
+`heat-guard` slows the processor down before the laptop gets hot enough to
+switch itself off. It checks the temperature every 2 seconds:
+
+| Temperature | What it does |
+| ----------- | ------------ |
+| 80°C or more | Slows down a step at each check |
+| 90°C or more | Goes straight to the slowest speed, 25% |
+| 70°C or less | Speeds up again bit by bit |
+
+Run these from `homelab/heat-guard`. No restart is needed.
+
+| Command | Does |
+| ------- | ---- |
+| `bash heat.sh` | shows what would change |
+| `sudo bash heat.sh apply` | installs and starts it |
+| `sudo bash heat.sh check` | reports what works, the temperature and the speed limit |
+| `sudo bash heat.sh test` | loads the processor for 5 minutes, and stops early at 93°C |
+| `sudo bash heat.sh undo` | removes it and returns to full speed |
+
+To change a setting, add it to `/etc/homelab/homelab.conf`:
+
+| Setting | Default | Meaning |
+| ------- | ------- | ------- |
+| `SLOW_AT` | `80` | Start slowing down at this temperature, in °C |
+| `HOT_AT` | `90` | Go to the slowest speed at this temperature |
+| `COOL_AT` | `70` | Speed up again at or below this temperature |
+| `MIN_SPEED` | `25` | Slowest speed, as a percentage of full speed |
+| `MAX_SPEED` | `100` | Fastest speed. Lower it to keep the processor cooler all the time |
+
+Then restart it:
+
+```bash
+sudo systemctl restart heat-guard
+```
 
 ## Troubleshooting
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Slow the processor down before it overheats
+StartLimitIntervalSec=0
+[Service]
+ExecStart=/usr/local/sbin/heat-guard
+Restart=always
+RestartSec=5
+# Keep checking on time when everything else is busy.
+Nice=-10
+[Install]
+WantedBy=multi-user.target

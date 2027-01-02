@@ -11,6 +11,7 @@ reconnects Wi-Fi when it drops.
 - [Settings](#settings)
 - [What the scripts change](#what-the-scripts-change)
 - [Heat guard](#heat-guard)
+- [Shutdown guard](#shutdown-guard)
 - [Troubleshooting](#troubleshooting)
 - [Test results](#test-results)
 - [Still to do](#still-to-do)
@@ -39,6 +40,9 @@ homelab/
 │   ├── first-changes.sh  graphics, lid, screen, time zone and start menu
 │   ├── recovery.sh       power, crash and Wi-Fi recovery
 │   └── files/            what recovery.sh installs, and the default settings
+├── shutdown-guard/
+│   ├── shutdown.sh       stops a stuck shutdown staying stuck
+│   └── files/            what shutdown.sh installs
 └── setup.sh              not used on this laptop, see the end
 ```
 
@@ -171,6 +175,9 @@ sudo bash recovery.sh check
 Every line should say `ok`. A note about a missing alert address is expected
 until you [set one](#settings).
 
+Then install the [shutdown guard](#shutdown-guard), which needs the watchdog
+that `recovery.sh` turns on.
+
 ### 8. Check the hard drive
 
 ```bash
@@ -250,6 +257,8 @@ If it does not print `READY`, do not restart until you know why.
 | Long power cut | Shuts down at 50% and wakes later to check for power | Nothing, or press the power button to start it sooner |
 | Kernel crash | Restarts after 30 seconds | Nothing |
 | Freeze | The hardware watchdog restarts it after about a minute | Nothing |
+| Apps don't stop during a shutdown or restart | Forces it after 5 minutes | Nothing |
+| Shutdown gets stuck at the very end | The watchdog restarts it after about 2 minutes | Shut it down again if you wanted it off |
 | Wi-Fi drops or the router is off | Reconnects after 6 minutes, then every 10. Restarts once after an hour | Check the router |
 | Internet provider is down | Nothing, as long as the router answers | Wait |
 | New router, Wi-Fi name or password | Cannot connect | Update `/etc/netplan` at the laptop |
@@ -284,7 +293,8 @@ a router that stays off does not cause repeated restarts.
 ## Settings
 
 Edit `/etc/homelab/homelab.conf` on the server. Changes apply within two
-minutes, and running `recovery.sh apply` again keeps them.
+minutes, and running `recovery.sh apply` again keeps them. After that, run
+`shutdown.sh apply` again too. See [Shutdown guard](#shutdown-guard).
 
 | Setting | Default | Meaning |
 | ------- | ------- | ------- |
@@ -303,8 +313,8 @@ public.
 
 ## What the scripts change
 
-Both scripts take the same commands. Preview is the default and changes
-nothing.
+Both scripts in `recovery` take the same commands. Preview is the default and
+changes nothing.
 
 | Command | Does |
 | ------- | ---- |
@@ -372,6 +382,36 @@ Then restart it:
 sudo systemctl restart heat-guard
 ```
 
+## Shutdown guard
+
+A shutdown once got stuck after the disks were finished, with the power still
+on. The cause is not known. `shutdown.sh` does not fix it, but stops a stuck
+shutdown staying stuck:
+
+- If the laptop does not switch off at the very end, the hardware watchdog
+  restarts it after about 2 minutes. systemd itself uses the watchdog for
+  restarts, not for switching off.
+- Apps get 5 minutes to stop, then the shutdown or restart is forced. The
+  normal limit is 30 minutes.
+- The screen stays on during `power-guard` shutdowns, to show where one got
+  stuck.
+
+Run `recovery.sh` first, because it turns on the watchdog. Then run these from
+`homelab/shutdown-guard`:
+
+| Command | Does |
+| ------- | ---- |
+| `bash shutdown.sh` | shows what would change |
+| `sudo bash shutdown.sh apply` | makes the changes. Restart afterwards |
+| `sudo bash shutdown.sh check` | reports what works |
+| `sudo bash shutdown.sh undo` | puts everything back. Restart to finish |
+
+It replaces the `power-guard` from the `recovery` folder. Running
+`recovery.sh apply` again puts the old one back, so run `shutdown.sh apply`
+again after that.
+
+It does not catch a freeze just before the disks are closed.
+
 ## Troubleshooting
 
 ### I can't connect
@@ -411,8 +451,9 @@ SSD.
 
 ### It froze
 
-Give the watchdog a few minutes. Otherwise hold the power button for 10
-seconds, then press it once.
+Give the watchdog a few minutes. If it froze while shutting down, take a photo
+of the screen first. Otherwise hold the power button for 10 seconds, then press
+it once.
 
 ### It shut down by itself
 
@@ -459,7 +500,8 @@ sudo systemctl stop power-guard.timer; sudo rtcwake -m off -s 120
 - [ ] Apps and Cloudflare Tunnel
 
 The crash restart, freeze restart and one-hour Wi-Fi restart are set up but
-have not been triggered on the laptop.
+have not been triggered on the laptop. The stuck shutdown was tested in a
+virtual machine, not reproduced on the laptop.
 
 **Router test.** Switch the router off for 10 minutes, then on. Within about 10
 minutes the server should be reachable, and its log should show it reconnecting:

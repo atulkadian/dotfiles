@@ -1,0 +1,10 @@
+#!/bin/sh
+# systemd runs this at the very end of a shutdown, once the disks are safe. It turns the
+# hardware watchdog back on, because systemd turns it off when the server switches off.
+# If the laptop then doesn't switch off, the watchdog restarts it after about 2 minutes.
+# Restarts don't need this: systemd keeps the watchdog on for those.
+[ "$1" = poweroff ] || exit 0
+echo "<3>homelab: watchdog on, in case the laptop doesn't switch off" > /dev/kmsg
+# The <3> makes sure that the line above shows on the screen.
+# Any write turns it on. It stays on because the last character isn't a V.
+echo > /dev/watchdog0
